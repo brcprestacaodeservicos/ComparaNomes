@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Comparador de Listas - BRC Biblioteca Online</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- Bibliotecas -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f2f6fa;
+  margin: 0;
+  padding: 20px;
+}
+h1 {
+  text-align: center;
+  color: #0a3d62;
+}
+.container {
+  background: #fff;
+  padding: 20px;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+  max-width: 1200px;
+  margin: auto;
+}
+input[type="file"], select, button {
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+  margin-right: 10px;
+}
+button {
+  background: #0a3d62;
+  color: #fff;
+  cursor: pointer;
+  transition: 0.3s;
+}
+button:hover { background: #1e6091; }
+#results {
+  margin-top: 20px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 15px;
+}
+th, td {
+  border: 1px solid #ddd;
+  padding: 8px;
+  font-size: 14px;
+}
+th {
+  background: #0a3d62;
+  color: #fff;
+}
+tr:nth-child(even) { background: #f9f9f9; }
+.summary {
+  margin-top: 10px;
+  font-weight: bold;
+}
+footer {
+  text-align: center;
+  margin-top: 20px;
+  color: #666;
+  font-size: 14px;
+}
+@media print {
+  button, input, select { display: none; }
+  body { background: #fff; }
+  .container { box-shadow: none; }
+}
+</style>
+</head>
+<body>
+
+<h1>📊 Comparador de Listas de Nomes</h1>
+<div class="container">
+  <p>Envie dois arquivos (.pdf, .xlsx, .xls ou .csv) contendo uma coluna chamada <b>Nome</b>. A aplicação compara e mostra coincidências.</p>
+
+  <input type="file" id="fileA" accept=".pdf,.xlsx,.xls,.csv">
+  <input type="file" id="fileB" accept=".pdf,.xlsx,.xls,.csv">
+  <button onclick="compareLists()">🔍 Comparar</button>
+  <button onclick="exportCSV()">💾 Exportar CSV</button>
+  <button onclick="window.print()">🖨️ Imprimir</button>
+
+  <div id="results"></div>
+</div>
+
+<footer>© 2025 BRC Biblioteca Online — Comparador de Listas</footer>
+
+<script>
+// --- PDF.js config ---
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+async function readPDF(file) {
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({data: buffer}).promise;
+  let text = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    text += content.items.map(s => s.str).join(' ') + '\n';
+  }
+  return text.split(/\r?\n/).filter(l => l.trim());
+}
+
+function readExcel(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const wb = XLSX.read(e.target.result, {type: 'binary'});
+      const sheet = wb.SheetNames[0];
+      const data = XLSX.utils.sheet_to_json(wb.Sheets[sheet], {header: 1});
+      resolve(data);
+    };
+    reader.onerror = reject;
+    reader.readAsBinaryString(file);
+  });
+}
+
+function readCSV(file) {
+  return new Promise((resolve, reject) => {
+    Papa.parse(file, {
+      complete: res => resolve(res.data),
+      error: reject
+    });
+  });
+}
+
+async function readFile(file) {
+  if (!file) return [];
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'pdf') return (await readPDF(file)).map(l => [l]);
+  if (['xls', 'xlsx'].includes(ext)) return await readExcel(file);
+  if (ext === 'csv') return await readCSV(file);
+  alert('Formato não suportado: ' + ext);
+  return [];
+}
+
+function normalize(str) {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function detectColName(rows) {
+  if (!rows.length) return 0;
+  const header = rows[0].map(h => h.toString().toLowerCase());
+  const idx = header.findIndex(h => h.includes('nome'));
+  return idx >= 0 ? idx : 0;
+}
+
+async function compareLists() {
+  const fileA = document.getElementById('fileA').files[0];
+  const fileB = document.getElementById('fileB').files[0];
+  if (!fileA || !fileB) return alert('Envie os dois arquivos!');
+
+  const [rowsA, rowsB] = await Promise.all([readFile(fileA), readFile(fileB)]);
+  const colA = detectColName(rowsA);
+  const colB = detectColName(rowsB);
+
+  const namesA = rowsA.slice(1).filter(r => r[colA]).map(r => ({
+    nome: normalize(r[colA]),
+    linha: r
+  }));
+  const namesB = rowsB.slice(1).filter(r => r[colB]).map(r => ({
+    nome: normalize(r[colB]),
+    linha: r
+  }));
+
+  const mapB = new Map(namesB.map(n => [n.nome, n.linha]));
+
+  const matches = [];
+  const onlyA = [];
+  for (const n of namesA) {
+    if (mapB.has(n.nome)) {
+      matches.push({a: n.linha, b: mapB.get(n.nome)});
+      mapB.delete(n.nome);
+    } else {
+      onlyA.push(n.linha);
+    }
+  }
+  const onlyB = Array.from(mapB.values());
+
+  renderResults(matches, onlyA, onlyB, rowsA[0], rowsB[0]);
+}
+
+function renderResults(matches, onlyA, onlyB, headerA, headerB) {
+  let html = `
+    <div class="summary">✅ Nomes coincidentes: <b>${matches.length}</b> |
+    🔹 Apenas na Lista A: <b>${onlyA.length}</b> |
+    🔸 Apenas na Lista B: <b>${onlyB.length}</b></div>`;
+
+  html += `<h3>🎯 Coincidências</h3>`;
+  html += buildTable(matches.map(m => [...m.a, '⇄', ...m.b]), [...headerA, '', ...headerB]);
+
+  html += `<h3>📘 Somente Lista A</h3>`;
+  html += buildTable(onlyA, headerA);
+
+  html += `<h3>📙 Somente Lista B</h3>`;
+  html += buildTable(onlyB, headerB);
+
+  document.getElementById('results').innerHTML = html;
+}
+
+function buildTable(rows, headers) {
+  if (!rows.length) return '<p>Nenhum registro encontrado.</p>';
+  let html = '<table><thead><tr>' + headers.map(h => `<th>${h || ''}</th>`).join('') + '</tr></thead><tbody>';
+  for (const row of rows) {
+    html += '<tr>' + row.map(c => `<td>${c || ''}</td>`).join('') + '</tr>';
+  }
+  html += '</tbody></table>';
+  return html;
+}
+
+function exportCSV() {
+  const tables = document.querySelectorAll('#results table');
+  if (!tables.length) return alert('Nenhum resultado para exportar.');
+  let csv = '';
+  tables.forEach(t => {
+    const rows = Array.from(t.querySelectorAll('tr'));
+    rows.forEach(r => {
+      const cols = Array.from(r.querySelectorAll('th,td')).map(td => `"${td.textContent.replace(/"/g, '""')}"`);
+      csv += cols.join(',') + '\n';
+    });
+    csv += '\n';
+  });
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'resultado_comparacao.csv';
+  link.click();
+}
+</script>
+</body>
+</html>
